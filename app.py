@@ -25,6 +25,7 @@ LEGACY = ROOT / "data/raw/real_usage.csv"
 SAMPLE = ROOT / "data/raw/usage_format_example.csv"
 CONFIG = ROOT / "config.local.json"
 BALANCE = ROOT / "data/raw/balance.json"
+DEMO_MODE = not DATA.exists() and not CONFIG.exists()
 
 st.set_page_config(page_title="宿舍电量还能用几天", page_icon="🔋", layout="wide")
 st.title("🔋 宿舍电量还能用几天")
@@ -113,7 +114,10 @@ def delete_dorm(label: str) -> None:
 
 
 if "last_refresh" not in st.session_state:
-    st.session_state.last_refresh = refresh_all() if online() else "offline"
+    if DEMO_MODE:
+        st.session_state.last_refresh = "demo"
+    else:
+        st.session_state.last_refresh = refresh_all() if online() else "offline"
 
 raw = None
 if DATA.exists():
@@ -130,6 +134,8 @@ elif SAMPLE.exists():
 
 with st.sidebar:
     st.header("① 宿舍")
+    if DEMO_MODE:
+        st.caption("云端演示版：当前为示例数据，可在下方上传自己的 CSV。")
     with st.expander("用自己的数据（可选）"):
         up = st.file_uploader(
             "上传电表平台导出的 CSV（date, usage）", type=["csv"], key="user_csv"
@@ -153,41 +159,45 @@ with st.sidebar:
         info = raw[raw["room_id"].astype(str) == room]
         st.caption(f"{len(info)} 天，截至 {pd.to_datetime(info['date']).max().date()}")
 
-        with st.expander("管理宿舍"):
-            sure = st.checkbox("确认删除当前选中的宿舍")
-            if st.button("删除", disabled=not sure):
-                delete_dorm(room)
-                st.session_state.pop("daily_w", None)
-                st.session_state.pop("sig", None)
-                st.success(f"已删除「{room}」，正在刷新…")
-                st.rerun()
-
-    with st.expander("添加宿舍"):
-        with st.form("add_dorm"):
-            rid = st.text_input("房间号（NO. 后面那串数字）", placeholder="124679")
-            rname = st.text_input("房间名", placeholder="泰山16#706")
-            label = st.text_input("显示名称（可空）", placeholder="隔壁宿舍")
-            ok = st.form_submit_button("拉取并添加")
-        if ok:
-            if not rid.strip().isdigit() or not rname.strip():
-                st.warning("房间号要填数字，房间名不能为空")
-            else:
-                with st.spinner("正在拉取近两年数据…"):
-                    msg = add_dorm(int(rid), rname.strip(), label.strip())
-                if msg == "ok":
-                    st.success("添加成功，正在刷新…")
+        if not DEMO_MODE:
+            with st.expander("管理宿舍"):
+                sure = st.checkbox("确认删除当前选中的宿舍")
+                if st.button("删除", disabled=not sure):
+                    delete_dorm(room)
+                    st.session_state.pop("daily_w", None)
+                    st.session_state.pop("sig", None)
+                    st.success(f"已删除「{room}」，正在刷新…")
                     st.rerun()
-                else:
-                    st.error(msg)
 
-    if st.button("更新全部宿舍", use_container_width=True):
-        st.session_state.last_refresh = refresh_all()
-        st.rerun()
-    if st.session_state.last_refresh != "ok":
+    if not DEMO_MODE:
+        with st.expander("添加宿舍"):
+            with st.form("add_dorm"):
+                rid = st.text_input("房间号（NO. 后面那串数字）", placeholder="124679")
+                rname = st.text_input("房间名", placeholder="泰山16#706")
+                label = st.text_input("显示名称（可空）", placeholder="隔壁宿舍")
+                ok = st.form_submit_button("拉取并添加")
+            if ok:
+                if not rid.strip().isdigit() or not rname.strip():
+                    st.warning("房间号要填数字，房间名不能为空")
+                else:
+                    with st.spinner("正在拉取近两年数据…"):
+                        msg = add_dorm(int(rid), rname.strip(), label.strip())
+                    if msg == "ok":
+                        st.success("添加成功，正在刷新…")
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+        if st.button("更新全部宿舍", use_container_width=True):
+            st.session_state.last_refresh = refresh_all()
+            st.rerun()
+
+    if st.session_state.last_refresh not in ("ok", "demo"):
         st.warning(f"自动更新未成功（不影响查看）：{st.session_state.last_refresh}")
 
-    st.divider()
-    st.caption(f"手机访问：http://{lan_ip()}:8501 （同一 Wi-Fi）")
+    if not DEMO_MODE:
+        st.divider()
+        st.caption(f"手机访问：http://{lan_ip()}:8501 （同一 Wi-Fi）")
 
 if raw is None or not rooms:
     st.stop()
