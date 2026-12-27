@@ -120,7 +120,9 @@ if "last_refresh" not in st.session_state:
         st.session_state.last_refresh = refresh_all() if online() else "offline"
 
 raw = None
-if DATA.exists():
+if st.session_state.get("user_fetched") is not None:
+    raw = st.session_state["user_fetched"]
+elif DATA.exists():
     raw = pd.read_csv(DATA, encoding="utf-8-sig")
 elif LEGACY.exists():
     raw = pd.read_csv(LEGACY, encoding="utf-8-sig")
@@ -135,7 +137,7 @@ elif SAMPLE.exists():
 with st.sidebar:
     st.header("① 宿舍")
     if DEMO_MODE:
-        st.caption("云端演示版：当前为示例数据，可在下方上传自己的 CSV。")
+        st.caption("云端演示版：当前为示例数据；可在下方上传 CSV，或输入平台 token 查询自己的宿舍。")
     with st.expander("用自己的数据（可选）"):
         up = st.file_uploader(
             "上传电表平台导出的 CSV（date, usage）", type=["csv"], key="user_csv"
@@ -149,6 +151,45 @@ with st.sidebar:
                 st.caption(f"已载入 {len(raw)} 天")
             except Exception as exc:  # noqa: BLE001
                 st.error(f"文件读不了：{exc}")
+
+    if DEMO_MODE or not load_config().get("token"):
+        with st.expander("查询我的宿舍（需登录学校平台）"):
+            st.caption(
+                '登录 cz.scau.edu.cn 后按 F12 → Console，输入 '
+                'getCookies("scauelectric","token") 回车，复制返回的字符串。'
+            )
+            tok = st.text_input("平台 token（仅本次会话使用）", type="password", key="u_token")
+            c1, c2 = st.columns(2)
+            with c1:
+                rid = st.text_input("房间号 NO.", placeholder="124678", key="u_rid")
+            with c2:
+                rname = st.text_input("房间名", placeholder="泰山16#705", key="u_rname")
+            if st.button("拉取并加载", key="u_fetch", use_container_width=True):
+                if not tok.strip() or not rid.strip().isdigit():
+                    st.warning("请填写 token 和房间号")
+                else:
+                    from fetch_daily import fetch_dorm
+
+                    months = pd.period_range("2024-12", pd.Timestamp.today(), freq="M").strftime("%Y-%m").tolist()
+                    label = rname.strip() or f"宿舍{rid.strip()}"
+                    dorm = {
+                        "roomid": int(rid.strip()),
+                        "roomname": rname.strip() or f"NO.{rid.strip()}",
+                        "label": label,
+                    }
+                    try:
+                        with st.spinner("正在拉取近两年数据…"):
+                            df = fetch_dorm(dorm, months, tok.strip())
+                        df["date"] = pd.to_datetime(df["date"], format="mixed")
+                        st.session_state["user_fetched"] = df
+                        st.success(f"已加载「{label}」{len(df)} 天数据")
+                        st.rerun()
+                    except Exception as exc:  # noqa: BLE001
+                        st.error(f"拉取失败：{exc}")
+            if st.session_state.get("user_fetched") is not None:
+                if st.button("恢复示例数据", key="u_reset"):
+                    st.session_state.pop("user_fetched", None)
+                    st.rerun()
 
     if raw is None:
         st.error("还没有数据。请先运行 更新数据.bat，或在下面添加宿舍。")
