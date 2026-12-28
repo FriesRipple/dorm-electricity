@@ -156,36 +156,75 @@ with st.sidebar:
         with st.expander("查询我的宿舍（需登录学校平台）"):
             st.caption(
                 '登录 cz.scau.edu.cn 后按 F12 → Console，输入 '
-                'getCookies("scauelectric","token") 回车，复制返回的字符串。'
+                'getCookies("scauelectric","token") 回车并复制结果；'
+                '把 token 粘到下面，按回车后再点按钮。'
             )
             tok = st.text_input("平台 token（仅本次会话使用）", type="password", key="u_token")
-            c1, c2 = st.columns(2)
-            with c1:
-                rid = st.text_input("房间号 NO.", placeholder="124678", key="u_rid")
-            with c2:
-                rname = st.text_input("房间名", placeholder="泰山16#705", key="u_rname")
-            if st.button("拉取并加载", key="u_fetch", use_container_width=True):
-                if not tok.strip() or not rid.strip().isdigit():
-                    st.warning("请填写 token 和房间号")
+            if st.button("读取我的宿舍", key="u_devices"):
+                if not tok.strip():
+                    st.warning("请先粘贴 token")
                 else:
+                    from fetch_daily import signed_post
+
+                    try:
+                        with st.spinner("正在读取账号绑定的宿舍…"):
+                            resp = signed_post({}, tok.strip(), api="http://cz.scau.edu.cn/api/zndb/getMyDevice")
+                        rows = (resp.get("data") or {}).get("rows") or []
+                        if rows:
+                            st.session_state["u_devices"] = rows
+                            st.success(f"找到 {len(rows)} 个宿舍")
+                        else:
+                            st.session_state.pop("u_devices", None)
+                            st.warning("这个账号还没有绑定电表，请先在学校平台绑定，或用下面的手动填写方式。")
+                    except Exception as exc:  # noqa: BLE001
+                        st.error(f"读取失败：{exc}")
+
+            rows = st.session_state.get("u_devices") or []
+            if rows:
+                names = [r["roomname"] for r in rows]
+                sel = st.selectbox("选择我的宿舍", names, key="u_sel")
+                sel_row = next(r for r in rows if r["roomname"] == sel)
+                if st.button("拉取并加载", key="u_fetch", use_container_width=True):
                     from fetch_daily import fetch_dorm
 
                     months = pd.period_range("2024-12", pd.Timestamp.today(), freq="M").strftime("%Y-%m").tolist()
-                    label = rname.strip() or f"宿舍{rid.strip()}"
-                    dorm = {
-                        "roomid": int(rid.strip()),
-                        "roomname": rname.strip() or f"NO.{rid.strip()}",
-                        "label": label,
-                    }
+                    dorm = {"roomid": sel_row["roomid"], "roomname": sel_row["roomname"], "label": sel_row["roomname"]}
                     try:
                         with st.spinner("正在拉取近两年数据…"):
                             df = fetch_dorm(dorm, months, tok.strip())
                         df["date"] = pd.to_datetime(df["date"], format="mixed")
                         st.session_state["user_fetched"] = df
-                        st.success(f"已加载「{label}」{len(df)} 天数据")
+                        st.success(f"已加载「{dorm['label']}」{len(df)} 天数据")
                         st.rerun()
                     except Exception as exc:  # noqa: BLE001
                         st.error(f"拉取失败：{exc}")
+
+            if st.checkbox("手动填写房间号（可选）", key="u_manual"):
+                rid = st.text_input("房间号 NO.", placeholder="124678", key="u_rid")
+                rname = st.text_input("房间名", placeholder="泰山16#705", key="u_rname")
+                if st.button("手动拉取", key="u_fetch_manual"):
+                    from fetch_daily import fetch_dorm
+
+                    if not tok.strip() or not rid.strip().isdigit():
+                        st.warning("请填写 token 和房间号")
+                    else:
+                        months = pd.period_range("2024-12", pd.Timestamp.today(), freq="M").strftime("%Y-%m").tolist()
+                        label = rname.strip() or f"宿舍{rid.strip()}"
+                        dorm = {
+                            "roomid": int(rid.strip()),
+                            "roomname": rname.strip() or f"NO.{rid.strip()}",
+                            "label": label,
+                        }
+                        try:
+                            with st.spinner("正在拉取近两年数据…"):
+                                df = fetch_dorm(dorm, months, tok.strip())
+                            df["date"] = pd.to_datetime(df["date"], format="mixed")
+                            st.session_state["user_fetched"] = df
+                            st.success(f"已加载「{label}」{len(df)} 天数据")
+                            st.rerun()
+                        except Exception as exc:  # noqa: BLE001
+                            st.error(f"拉取失败：{exc}")
+
             if st.session_state.get("user_fetched") is not None:
                 if st.button("恢复示例数据", key="u_reset"):
                     st.session_state.pop("user_fetched", None)
