@@ -149,6 +149,10 @@ elif LEGACY.exists():
     raw["room_id"] = "我的宿舍"
 elif SAMPLE.exists():
     raw = pd.read_csv(SAMPLE, encoding="utf-8-sig")
+    raw["date"] = pd.to_datetime(raw["date"])
+    target = pd.Timestamp.today().normalize() - pd.Timedelta(days=1)
+    if raw["date"].max() < target:
+        raw["date"] = raw["date"] + (target - raw["date"].max())
     if "room_id" in raw.columns:
         raw["room_id"] = "示例-" + raw["room_id"].astype(str)
     else:
@@ -157,7 +161,7 @@ elif SAMPLE.exists():
 with st.sidebar:
     st.header("① 宿舍")
     if DEMO_MODE:
-        st.caption("云端演示版：当前为示例数据；可在下方上传 CSV，或输入平台 token 查询自己的宿舍。")
+        st.caption("云端演示版：当前为示例数据（日期已对齐到最近一天）；可在下方上传 CSV，或输入平台 token 查询自己的宿舍。")
     with st.expander("用自己的数据（可选）"):
         up = st.file_uploader(
             "上传电表平台导出的 CSV（date, usage）", type=["csv"], key="user_csv"
