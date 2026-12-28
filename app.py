@@ -102,6 +102,26 @@ def add_dorm(roomid: int, roomname: str, label: str) -> str:
     return "ok"
 
 
+def load_user_balance(tok: str, roomid, roomname: str, label: str):
+    """用用户自己的 token 读取该宿舍余额，存入本次会话。"""
+    from fetch_daily import fetch_balance, signed_post
+
+    try:
+        dev = signed_post({}, tok, api="http://cz.scau.edu.cn/api/zndb/getMyDevice")
+        rows = (dev.get("data") or {}).get("rows") or []
+        m = next((r for r in rows if str(r["roomid"]) == str(roomid)), None)
+        if not m:
+            return None
+        b = fetch_balance(m["dbid"], m["roomid"], m["roomname"], tok)
+        val = round(float(b.get("dbye", 0)) / 100.0, 2)
+        st.session_state["u_balance"] = val
+        st.session_state["u_balance_room"] = label
+        st.session_state.pop(f"bal_{label}", None)
+        return val
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def delete_dorm(label: str) -> None:
     """从配置和本地数据里删除一个宿舍（不影响平台账户）。"""
     cfg = load_config()
@@ -162,7 +182,7 @@ with st.sidebar:
             tok = st.text_input("平台 token（仅本次会话使用）", type="password", key="u_token")
             if st.button("读取我的宿舍", key="u_devices"):
                 if not tok.strip():
-                    st.warning("请先粘贴 token")
+                    st.warning("请先在平台 token 框粘贴 token（粘贴后按回车），再点按钮")
                 else:
                     from fetch_daily import signed_post
 
@@ -194,7 +214,9 @@ with st.sidebar:
                             df = fetch_dorm(dorm, months, tok.strip())
                         df["date"] = pd.to_datetime(df["date"], format="mixed")
                         st.session_state["user_fetched"] = df
-                        st.success(f"已加载「{dorm['label']}」{len(df)} 天数据")
+                        bal = load_user_balance(tok.strip(), dorm["roomid"], dorm["roomname"], dorm["label"])
+                        extra = f"，余额 {bal:.2f} 元" if bal is not None else ""
+                        st.success(f"已加载「{dorm['label']}」{len(df)} 天数据{extra}")
                         st.rerun()
                     except Exception as exc:  # noqa: BLE001
                         st.error(f"拉取失败：{exc}")
@@ -205,8 +227,10 @@ with st.sidebar:
                 if st.button("手动拉取", key="u_fetch_manual"):
                     from fetch_daily import fetch_dorm
 
-                    if not tok.strip() or not rid.strip().isdigit():
-                        st.warning("请填写 token 和房间号")
+                    if not tok.strip():
+                        st.warning("请先在平台 token 框粘贴 token（粘贴后按回车），再点手动拉取")
+                    elif not rid.strip().isdigit():
+                        st.warning("请填写房间号（页面 NO. 后面的数字）")
                     else:
                         months = pd.period_range("2024-12", pd.Timestamp.today(), freq="M").strftime("%Y-%m").tolist()
                         label = rname.strip() or f"宿舍{rid.strip()}"
@@ -220,7 +244,9 @@ with st.sidebar:
                                 df = fetch_dorm(dorm, months, tok.strip())
                             df["date"] = pd.to_datetime(df["date"], format="mixed")
                             st.session_state["user_fetched"] = df
-                            st.success(f"已加载「{label}」{len(df)} 天数据")
+                            bal = load_user_balance(tok.strip(), dorm["roomid"], dorm["roomname"], label)
+                            extra = f"，余额 {bal:.2f} 元" if bal is not None else ""
+                            st.success(f"已加载「{label}」{len(df)} 天数据{extra}")
                             st.rerun()
                         except Exception as exc:  # noqa: BLE001
                             st.error(f"拉取失败：{exc}")
@@ -317,10 +343,14 @@ with st.sidebar:
     st.header("② 参数")
     bal_info = balances.get(room, {})
     default_bal = float(bal_info.get("balance", 30.0))
+    if st.session_state.get("u_balance") is not None and st.session_state.get("u_balance_room") == room:
+        default_bal = float(st.session_state["u_balance"])
     balance = st.number_input(
         "剩余金额（元）", min_value=0.0, value=default_bal, step=1.0, key=f"bal_{room}"
     )
-    if bal_info:
+    if st.session_state.get("u_balance") is not None and st.session_state.get("u_balance_room") == room:
+        st.caption(f"自动读取：{default_bal:.2f} 元（来自本次会话）")
+    elif bal_info:
         st.caption(f"自动读取：{default_bal:.2f} 元 · 更新于 {bal_info.get('time', '')}")
     price = st.number_input("电价（元/度）", min_value=0.1, value=0.61, step=0.01)
     go = st.button("算一算", type="primary", use_container_width=True)
